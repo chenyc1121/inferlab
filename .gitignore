@@ -1,0 +1,95 @@
+# ==============================================================================
+# CMake / Ninja / C++ / CUDA build outputs
+# ==============================================================================
+build/
+build-*/
+cmake-build-*/
+CMakeFiles/
+CMakeCache.txt
+CMakeUserPresets.json
+cmake_install.cmake
+CTestTestfile.cmake
+Testing/
+build.ninja
+.ninja_deps
+.ninja_log
+compile_commands.json
+
+# Compiled binaries, objects & libraries (including nanobind _infersys*.so)
+*.o
+*.obj
+*.a
+*.la
+*.lo
+*.so
+*.so.*
+*.dylib
+*.dll
+*.lib
+*.out
+
+# CUDA intermediate artifacts
+*.ptx
+*.cubin
+*.fatbin
+*.cudafe1.*
+*.module_id
+*.fatbin.c
+
+# ==============================================================================
+# Python & testing caches
+# ==============================================================================
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+dist/
+wheels/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.venv/
+venv/
+.ipynb_checkpoints/
+
+# ==============================================================================
+# Model weights, checkpoints & caches
+# ==============================================================================
+weights/
+.hf_cache/
+.cache/
+*.safetensors
+*.bin
+*.pt
+*.pth
+*.ckpt
+*.gguf
+
+# ==============================================================================
+# Profiling, benchmarks, logs & temporary test artifacts
+# ==============================================================================
+*.nsys-rep
+*.qdrep
+*.ncu-rep
+*.sqlite
+*.sqlite3
+*.nvprof
+*.nvvp
+*.log
+tests/tmp/
+core.[0-9]*
+
+# ==============================================================================
+# IDE, editors & OS
+# ==============================================================================
+.vscode/
+.idea/
+.clangd
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
