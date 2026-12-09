@@ -66,12 +66,16 @@ int64_t Tensor::numel() const {
   //   - A 0-D scalar tensor (shape_ is empty) has 1 element.
   //   - If any dimension is 0, total numel is 0.
   //   - Multiply all dimensions in shape_.
-  INFERSYS_TODO("Lab0.1", "Implement Tensor::numel()");
+  int64_t n=1;
+  for(int64_t i=0;i<static_cast<int64_t>(this->shape_.size());i++){
+    n*=shape_[i];
+  }
+  return n;
 }
 
 size_t Tensor::nbytes() const {
   // Hint: numel() * dtype_size(dtype_).
-  INFERSYS_TODO("Lab0.1", "Implement Tensor::nbytes()");
+  return numel()*dtype_size(dtype_);
 }
 
 bool Tensor::is_contiguous() const {
@@ -80,7 +84,14 @@ bool Tensor::is_contiguous() const {
   //   - Walk from the last dimension down to 0 maintaining `expected_stride = 1`.
   //   - If shape_[i] == 1, skip stride check (size-1 dims never break contiguity).
   //   - Otherwise verify strides_[i] == expected_stride, then expected_stride *= shape_[i].
-  INFERSYS_TODO("Lab0.1", "Implement Tensor::is_contiguous()");
+  if(!numel()||shape_.empty())return true;
+  int64_t shapemul=1;
+  for(int64_t i=static_cast<int64_t>(shape_.size())-1;i>=0;i--){
+    if(shape_[i]==1)continue;
+    if(strides_[i]!=shapemul)return false;
+    shapemul*=shape_[i];
+  }
+  return true;
 }
 
 Tensor Tensor::view(const std::vector<int64_t>& new_shape) const {
@@ -92,8 +103,28 @@ Tensor Tensor::view(const std::vector<int64_t>& new_shape) const {
   //   4. Verify total elements of resolved shape == this->numel().
   //   5. Return a new Tensor sharing `storage_` and `byte_offset_` with the new shape
   //      and compute_contiguous_strides(resolved_shape).
-  (void)new_shape;
-  INFERSYS_TODO("Lab0.1", "Implement Tensor::view()");
+  std::vector<int64_t> n_shape=new_shape;
+  INFERSYS_CHECK(is_contiguous(),"The tensor is not continues");
+  int64_t idx=-1,mulshape=1;
+  for(int64_t i=0;i<new_shape.size();i++){
+    INFERSYS_CHECK(new_shape[i]>=-1,"values < -1");
+    if(new_shape[i]==-1){
+      INFERSYS_CHECK(idx==-1,"new_shape has more than one -1");
+      idx=i;
+    }
+    else{
+      mulshape*=new_shape[i];
+    }
+  }
+  if(idx!=-1){
+    INFERSYS_CHECK(mulshape>0,"negative numel");
+    INFERSYS_CHECK(numel()%mulshape==0,"Not exact division");
+    n_shape[idx]=numel()/mulshape;
+  }
+  else {
+    INFERSYS_CHECK(numel()==mulshape,"Numel don't match");
+  }
+  return Tensor(storage_,byte_offset_,n_shape,compute_contiguous_strides(n_shape),dtype_,device_);
 }
 
 Tensor Tensor::slice(int64_t start, int64_t end) const {
@@ -103,9 +134,11 @@ Tensor Tensor::slice(int64_t start, int64_t end) const {
   //      static_cast<size_t>(start) * static_cast<size_t>(strides_[0]) * dtype_size(dtype_).
   //   3. Copy shape_ and set new_shape[0] = end - start; keep strides_ unchanged.
   //   4. Return Tensor(storage_, new_byte_offset, new_shape, strides_, dtype_, device_).
-  (void)start;
-  (void)end;
-  INFERSYS_TODO("Lab0.1", "Implement Tensor::slice()");
+  INFERSYS_CHECK(shape_.size()>=1&&start>=0&&end>=start&&end<=shape_[0],"Invalid input");
+  size_t new_byte_offset=byte_offset_+static_cast<size_t>(start)*static_cast<size_t>(strides_[0])*dtype_size(dtype_);
+  std::vector<int64_t> new_shape=shape_;
+  new_shape[0]=end-start;
+  return Tensor(storage_,new_byte_offset,new_shape,strides_,dtype_,device_);
 }
 
 // ============================================================================

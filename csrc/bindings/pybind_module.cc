@@ -180,11 +180,18 @@ NB_MODULE(_infersys, m) {
           nb::keep_alive<0, 3>())
       .def(
           "load_all_to_cuda",
-          [](const SafetensorsArchive& self, CudaArenaAllocator& arena) {
-            return self.load_all_to_cuda(arena, nullptr);
+          [](const SafetensorsArchive& self, nb::handle arena_obj) {
+            auto& arena = nb::cast<CudaArenaAllocator&>(arena_obj);
+            auto loaded = self.load_all_to_cuda(arena, nullptr);
+            nb::dict result;
+            for (auto& [k, t] : loaded) {
+              nb::object py_t = nb::cast(std::move(t));
+              nb::keep_alive_obj(py_t, arena_obj);
+              result[nb::cast(k)] = std::move(py_t);
+            }
+            return result;
           },
-          nb::arg("arena"),
-          nb::keep_alive<0, 2>());
+          nb::arg("arena"));
 
   nb::class_<CublasLtHandle>(m, "CublasLtHandle")
       .def(nb::init<size_t, int>(),

@@ -96,7 +96,48 @@ SafetensorsFile::SafetensorsFile(const std::string& path) : path_(path) {
   //        - expected_nbytes (product of meta.shape * dtype_size(meta.dtype)) == meta.nbytes()
   //      NOTE: If any check throws inside the constructor, C++ will NOT invoke ~SafetensorsFile()!
   //      Make sure you munmap/close cleanly on error paths (or use a small RAII guard).
-  INFERSYS_TODO("Lab0.3", "Implement SafetensorsFile::SafetensorsFile()");
+  try{
+    fd_=::open(path.c_str(),O_RDONLY);
+    INFERSYS_CHECK(fd_>=0,"Fail to open safetensors file"<<path);
+    struct stat st{};
+    INFERSYS_CHECK(::fstat(fd_,&st)==0,"fstat failed for"<<path);
+    INFERSYS_CHECK(st.st_size>=8,"Safetensors file too small"<<path);
+    file_size_=static_cast<size_t>(st.st_size);
+    mapped_ptr_=::mmap(nullptr,file_size_,PROT_READ,MAP_PRIVATE,fd_,0);
+    INFERSYS_CHECK(mapped_ptr_ != MAP_FAILED, "mmap failed for: " << path);
+
+    uint64_t header_len=0;
+    std::memcpy(&header_len,mapped_ptr_,sizeof(uint64_t));
+    INFERSYS_CHECK(header_len<=file_size_-8,"Safetensors header_len exceeds file size: " << header_len);
+    data_base_offset_ = 8 + static_cast<size_t>(header_len);
+
+    std::string_view header_view(
+      static_cast<const char*>(mapped_ptr_) + 8,
+      static_cast<size_t>(header_len));
+    tensors_ = parse_safetensors_header_json(header_view);
+
+    for (const auto& [name, m] : tensors_) {
+      INFERSYS_CHECK(m.data_offset_end <= file_size_ - data_base_offset_,
+                     "Tensor '" << name << "' offset exceeds file size");
+      size_t numel = 1;
+      for (int64_t d : m.shape) {
+        numel *= static_cast<size_t>(d);
+      }
+      size_t expected_bytes = numel * dtype_size(m.dtype);
+      INFERSYS_CHECK(expected_bytes == m.nbytes(),
+                     "Tensor '" << name << "' byte size mismatch");
+    }
+  }catch(...){
+    if (mapped_ptr_ != nullptr && mapped_ptr_ != MAP_FAILED) {
+      ::munmap(mapped_ptr_, file_size_);
+    }
+    mapped_ptr_ = nullptr;
+    if (fd_ >= 0) {
+      ::close(fd_);
+      fd_ = -1;
+    }
+    throw;
+  }
 }
 
 SafetensorsFile::~SafetensorsFile() {
@@ -138,8 +179,8 @@ const void* SafetensorsFile::tensor_host_ptr(const std::string& name) const {
   // Hints:
   //   - Look up TensorMeta via meta(name).
   //   - Return static_cast<const char*>(mapped_ptr_) + data_base_offset_ + m.data_offset_begin.
-  (void)name;
-  INFERSYS_TODO("Lab0.3", "Implement SafetensorsFile::tensor_host_ptr()");
+  const TensorMeta& m=meta(name);
+  return static_cast<const char*>(mapped_ptr_)+data_base_offset_+m.data_offset_begin;
 }
 
 Tensor SafetensorsFile::load_tensor_to_cuda(const std::string& name,
@@ -153,10 +194,17 @@ Tensor SafetensorsFile::load_tensor_to_cuda(const std::string& name,
   //   4. Return `gpu_tensor`.
   //   Note: Caller is responsible for stream sync (or sync in load_all_to_cuda),
   //   allowing multiple shards/tensors to pipeline asynchronously!
-  (void)name;
-  (void)arena;
-  (void)stream;
-  INFERSYS_TODO("Lab0.3", "Implement SafetensorsFile::load_tensor_to_cuda()");
+  const TensorMeta& m = meta(name);
+  Tensor gpu_tensor = arena.allocate_tensor(m.shape, m.dtype);
+  if (m.nbytes() > 0) {
+    CUDA_CHECK(cudaMemcpyAsync(
+      gpu_tensor.data_ptr(),
+      tensor_host_ptr(name),
+      m.nbytes(),
+      cudaMemcpyHostToDevice,
+      stream));
+  }
+  return gpu_tensor;
 }
 
 // ============================================================================

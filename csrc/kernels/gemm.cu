@@ -69,13 +69,80 @@ void cublaslt_bf16_gemm(const CublasLtHandle& handle,
   //                       C.data_ptr(), C_desc, &heuristic.algo,
   //                       handle.workspace(), handle.workspace_bytes(), stream)
   //     5. Destroy all descriptors (even on exception, or via simple RAII guards!).
-  (void)handle;
-  (void)A;
-  (void)B;
-  (void)C;
-  (void)trans_b;
-  (void)stream;
-  INFERSYS_TODO("Lab0.4", "Implement cublaslt_bf16_gemm()");
+  INFERSYS_CHECK(A.ndim() == 2 && B.ndim() == 2 && C.ndim() == 2,"cublaslt_bf16_gemm requires 2D tensors");
+  INFERSYS_CHECK(A.is_cuda() && B.is_cuda() && C.is_cuda(),"cublaslt_bf16_gemm requires CUDA tensors");
+  INFERSYS_CHECK(A.dtype() == DType::BF16 && B.dtype() == DType::BF16 && C.dtype() == DType::BF16,"cublaslt_bf16_gemm requires BF16 tensors");
+  INFERSYS_CHECK(A.is_contiguous() && B.is_contiguous() && C.is_contiguous(),"cublaslt_bf16_gemm requires contiguous tensors");
+
+  const int64_t M=A.dim(0);
+  const int64_t K=A.dim(1);
+  const int64_t N=C.dim(1);
+
+  INFERSYS_CHECK(C.dim(0)==M,"C rows must equal A rows");
+  if(trans_b){
+    INFERSYS_CHECK(B.dim(0)==N&&B.dim(1)==K,"B must be [n,k] if trans_b is true");
+  }else{
+    INFERSYS_CHECK(B.dim(0)==K&&B.dim(1)==N,"B must be [k,n] if trans_b is false");
+  }
+  if(M==0||K==0||N==0)return;
+
+  struct LtDescs {
+    cublasLtMatmulDesc_t op = nullptr;
+    cublasLtMatrixLayout_t b = nullptr;
+    cublasLtMatrixLayout_t a = nullptr;
+    cublasLtMatrixLayout_t c = nullptr;
+    cublasLtMatmulPreference_t pref = nullptr;
+
+    ~LtDescs() {
+      if (pref) cublasLtMatmulPreferenceDestroy(pref);
+      if (c) cublasLtMatrixLayoutDestroy(c);
+      if (a) cublasLtMatrixLayoutDestroy(a);
+      if (b) cublasLtMatrixLayoutDestroy(b);
+      if (op) cublasLtMatmulDescDestroy(op);
+    }
+  } d;
+  
+  CUBLAS_CHECK(cublasLtMatmulDescCreate(&d.op,CUBLAS_COMPUTE_32F,CUDA_R_32F));
+  cublasOperation_t op_b=trans_b? CUBLAS_OP_T:CUBLAS_OP_N;
+  cublasOperation_t op_a=CUBLAS_OP_N;
+  CUBLAS_CHECK(cublasLtMatmulDescSetAttribute(d.op,CUBLASLT_MATMUL_DESC_TRANSA,&op_b,sizeof(op_b)));
+  CUBLAS_CHECK(cublasLtMatmulDescSetAttribute(d.op,CUBLASLT_MATMUL_DESC_TRANSB,&op_a,sizeof(op_a)));
+
+  if(trans_b){
+    CUBLAS_CHECK(cublasLtMatrixLayoutCreate(&d.b,CUDA_R_16BF,K,N,K));
+  }else{
+    CUBLAS_CHECK(cublasLtMatrixLayoutCreate(&d.b,CUDA_R_16BF,N,K,N));
+  }
+  CUBLAS_CHECK(cublasLtMatrixLayoutCreate(&d.a,CUDA_R_16BF,K,M,K));
+  CUBLAS_CHECK(cublasLtMatrixLayoutCreate(&d.c,CUDA_R_16BF,N,M,N));
+
+  CUBLAS_CHECK(cublasLtMatmulPreferenceCreate(&d.pref));
+  size_t ws_bytes=handle.workspace_bytes();
+  CUBLAS_CHECK(cublasLtMatmulPreferenceSetAttribute(d.pref,CUBLASLT_MATMUL_PREF_MAX_WORKSPACE_BYTES,&ws_bytes,sizeof(ws_bytes)));
+
+  cublasLtMatmulHeuristicResult_t heuristic{};
+  int returned_results=0;
+  CUBLAS_CHECK(cublasLtMatmulAlgoGetHeuristic(
+    handle.handle(),d.op,d.b,d.a,d.c,d.c,d.pref,1,&heuristic,&returned_results
+  ));
+  INFERSYS_CHECK(returned_results>0,"cuBLASLt found no valid BF16 GEMM heuristic for M="<<M<<",N="<<N<<"<K="<<K);
+
+  const float alpha=1.0f;
+  const float beta=0.0f;
+  CUBLAS_CHECK(cublasLtMatmul(
+    handle.handle(),
+    d.op,
+    &alpha,
+    B.data_ptr(), d.b,  
+    A.data_ptr(), d.a,
+    &beta,
+    C.data_ptr(), d.c,   
+    C.data_ptr(), d.c,   
+    &heuristic.algo,
+    handle.workspace(),
+    handle.workspace_bytes(),
+    stream)
+  );
 }
 
 }  // namespace infersys

@@ -63,24 +63,27 @@ void* CudaArenaAllocator::allocate(size_t nbytes, size_t alignment) {
   //      Throw a descriptive error via INFERSYS_CHECK if insufficient space.
   //   4. Advance offset_ = aligned + nbytes, update peak_used_ = std::max(peak_used_, offset_).
   //   5. Return static_cast<char*>(base_ptr_) + aligned.
-  (void)nbytes;
-  (void)alignment;
-  INFERSYS_TODO("Lab0.2", "Implement CudaArenaAllocator::allocate()");
+  if (nbytes==0)return nullptr;
+  size_t aligned=align_up(offset_,alignment);
+  INFERSYS_CHECK(aligned<=capacity_&&nbytes<=capacity_-aligned,"overflow or OOM");
+  offset_=aligned+nbytes;
+  peak_used_=std::max(peak_used_,offset_);
+  return static_cast<char*>(base_ptr_)+aligned;
 }
 
 size_t CudaArenaAllocator::mark() const {
-  INFERSYS_TODO("Lab0.2", "Implement CudaArenaAllocator::mark()");
+  return offset_;
 }
 
 void CudaArenaAllocator::rewind(size_t saved_offset) {
   // Hint: Validate saved_offset <= offset_ using INFERSYS_CHECK, then restore offset_.
-  (void)saved_offset;
-  INFERSYS_TODO("Lab0.2", "Implement CudaArenaAllocator::rewind()");
+  INFERSYS_CHECK(saved_offset<=offset_,"Invalid saved_offset");
+  offset_=saved_offset;
 }
 
 void CudaArenaAllocator::reset() {
   // Hint: Reset offset_ to 0 (do NOT reset peak_used_).
-  INFERSYS_TODO("Lab0.2", "Implement CudaArenaAllocator::reset()");
+  offset_=0;
 }
 
 Tensor CudaArenaAllocator::allocate_tensor(const std::vector<int64_t>& shape,
@@ -91,10 +94,13 @@ Tensor CudaArenaAllocator::allocate_tensor(const std::vector<int64_t>& shape,
   //      (validate no negative dimensions).
   //   2. Allocate device pointer via allocate(nbytes, alignment).
   //   3. Return Tensor::from_raw_ptr(ptr, shape, dtype, DeviceType::CUDA).
-  (void)shape;
-  (void)dtype;
-  (void)alignment;
-  INFERSYS_TODO("Lab0.2", "Implement CudaArenaAllocator::allocate_tensor()");
+  size_t numel=1;
+  for(int64_t i=0;i<static_cast<int64_t>(shape.size());i++){
+    INFERSYS_CHECK(shape[i]>=0,"negative dimensions");
+    numel*=shape[i];
+  }
+  void* ptr=allocate(numel*dtype_size(dtype),alignment);
+  return Tensor::from_raw_ptr(ptr,shape,dtype,DeviceType::CUDA);
 }
 
 // ============================================================================
@@ -117,9 +123,28 @@ Tensor PinnedHostAllocator::allocate_tensor(const std::vector<int64_t>& shape,
   //      `counter = active_bytes_` and `nbytes` that calls cudaFreeHost(p) and
   //      subtracts `nbytes` from `*counter`.
   //   6. Return Tensor(storage, shape, dtype, DeviceType::CPU).
-  (void)shape;
-  (void)dtype;
-  INFERSYS_TODO("Lab0.2", "Implement PinnedHostAllocator::allocate_tensor()");
+  size_t numel=1;
+  for(int64_t i=0;i<static_cast<int64_t>(shape.size());i++){
+    INFERSYS_CHECK(shape[i]>=0,"negative dimensions");
+    numel*=shape[i];
+  }
+  size_t nbytes=numel*dtype_size(dtype);
+  if(nbytes==0){
+    return Tensor(nullptr, shape, dtype, DeviceType::CPU);
+  }
+  void* ptr = nullptr;
+  CUDA_CHECK(cudaHostAlloc(&ptr, nbytes, cudaHostAllocDefault));
+  *active_bytes_+=nbytes;
+  
+  std::shared_ptr<void> storage(
+    ptr,
+    [counter = active_bytes_, nbytes](void* p) {
+      if (p != nullptr) {
+        cudaFreeHost(p);
+      }
+      counter->fetch_sub(nbytes, std::memory_order_relaxed);
+    });
+  return Tensor(std::move(storage), shape, dtype, DeviceType::CPU);
 }
 
 }  // namespace infersys
